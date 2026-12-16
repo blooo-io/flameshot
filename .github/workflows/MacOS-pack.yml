@@ -41,10 +41,6 @@ jobs:
               os: macos-26,
               arch: arm64
             }
-          - {
-              os: macos-26-intel,
-              arch: intel
-            }
     runs-on: ${{ matrix.dist.os }}
     env:
       APP_NAME: flameshot
@@ -260,7 +256,6 @@ jobs:
             
             ### Downloads
             - `Flameshot-${{ env.VERSION }}-arm64.dmg` - Apple Silicon (M1/M2/M3)
-            - `Flameshot-${{ env.VERSION }}-intel.dmg` - Intel Macs
           files: |
             ${{ github.workspace }}/build/src/Flameshot-${{ env.VERSION }}-${{ matrix.dist.arch }}.dmg
         env:

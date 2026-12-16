@@ -77,7 +77,6 @@ jobs:
       matrix:
         dist:
           - { os: macos-26, arch: arm64, stable: arm64 }
-          - { os: macos-26-intel, arch: intel, stable: i386 }
     runs-on: ${{ matrix.dist.os }}
     env:
       APP_NAME: flameshot
@@ -465,8 +464,7 @@ jobs:
             **Upstream release:** https://github.com/${{ env.UPSTREAM_REPO }}/releases/tag/${{ env.UPSTREAM_TAG }}
 
             ### Downloads
-            - `Flameshot-<version>-arm64.dmg` / `Flameshot-arm64.dmg` - Apple Silicon
-            - `Flameshot-<version>-intel.dmg` / `Flameshot-i386.dmg` - Intel Macs
+            - `Flameshot-<version>-arm64.dmg` / `Flameshot-arm64.dmg` - Apple Silicon (Intel not built)
 
             ### Verification
             - ✅ Code signed with Developer ID certificate
