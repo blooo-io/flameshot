@@ -13,11 +13,6 @@ on:
         description: 'Force build a specific version (e.g., v13.3.0). Leave empty to auto-detect latest.'
         required: false
         default: ''
-      skip_notarization:
-        description: 'Skip notarization (useful if Apple service is slow/down)'
-        required: false
-        type: boolean
-        default: false
 
 # Cancel in-progress runs when a new run is triggered
 concurrency:
@@ -38,7 +33,7 @@ jobs:
     
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -81,8 +76,8 @@ jobs:
       fail-fast: false
       matrix:
         dist:
-          - { os: macos-14, arch: arm64 }
-          - { os: macos-13, arch: intel }
+          - { os: macos-26, arch: arm64, stable: arm64 }
+          - { os: macos-26-intel, arch: intel, stable: i386 }
     runs-on: ${{ matrix.dist.os }}
     env:
       APP_NAME: flameshot
@@ -92,7 +87,7 @@ jobs:
     
     steps:
       - name: Checkout upstream release tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: ${{ env.UPSTREAM_REPO }}
           ref: ${{ env.UPSTREAM_TAG }}
@@ -184,8 +179,6 @@ jobs:
       # ══════════════════════════════════════════════════════════════════════
       - name: Notarize App Bundle
         id: notarize_app
-        if: ${{ github.event.inputs.skip_notarization != 'true' }}
-        continue-on-error: true
         timeout-minutes: 45
         env:
           MACOS_NOTARIZATION_APPLE_ID: ${{ secrets.MACOS_NOTARIZATION_APPLE_ID }}
@@ -342,8 +335,6 @@ jobs:
       # ══════════════════════════════════════════════════════════════════════
       - name: Notarize DMG
         id: notarize_dmg
-        if: ${{ github.event.inputs.skip_notarization != 'true' }}
-        continue-on-error: true
         timeout-minutes: 45
         env:
           MACOS_NOTARIZATION_APPLE_ID: ${{ secrets.MACOS_NOTARIZATION_APPLE_ID }}
@@ -419,46 +410,21 @@ jobs:
           
           echo "✅ DMG notarization complete!"
 
-      # ══════════════════════════════════════════════════════════════════════
-      # CHECK NOTARIZATION STATUS AND SET RELEASE NOTES
-      # ══════════════════════════════════════════════════════════════════════
-      - name: Set Notarization Status
-        id: notarization_status
-        run: |
-          APP_OUTCOME="${{ steps.notarize_app.outcome }}"
-          DMG_OUTCOME="${{ steps.notarize_dmg.outcome }}"
-          
-          echo "App notarization outcome: $APP_OUTCOME"
-          echo "DMG notarization outcome: $DMG_OUTCOME"
-          
-          if [ "$APP_OUTCOME" == "success" ] && [ "$DMG_OUTCOME" == "success" ]; then
-            echo "NOTARIZED=true" >> $GITHUB_ENV
-            echo "NOTARIZE_STATUS=✅ Fully notarized by Apple (app + DMG stapled)" >> $GITHUB_ENV
-            echo "✅ Full notarization successful"
-          elif [ "$APP_OUTCOME" == "skipped" ] || [ "$DMG_OUTCOME" == "skipped" ]; then
-            echo "NOTARIZED=false" >> $GITHUB_ENV
-            echo "NOTARIZE_STATUS=⏭️ Notarization skipped (manual override)" >> $GITHUB_ENV
-            echo "⏭️ Notarization was skipped by user request"
-          elif [ "$APP_OUTCOME" == "success" ]; then
-            echo "NOTARIZED=partial" >> $GITHUB_ENV
-            echo "NOTARIZE_STATUS=⚠️ App notarized, DMG notarization failed" >> $GITHUB_ENV
-            echo "⚠️ Partial notarization - app is stapled but DMG is not"
-          else
-            echo "NOTARIZED=false" >> $GITHUB_ENV
-            echo "NOTARIZE_STATUS=⚠️ Notarization failed - users may see Gatekeeper warning" >> $GITHUB_ENV
-            echo "⚠️ Notarization failed or timed out - continuing with signed-only build"
-          fi
-
       - name: Rename DMG for Release
         run: |
+          mkdir -p "${DIR_BUILD}/release"
           mv "${DIR_BUILD}/src/Flameshot-${{ env.VERSION }}.dmg" \
-             "${DIR_BUILD}/src/Flameshot-${{ env.VERSION }}-${{ matrix.dist.arch }}.dmg"
+             "${DIR_BUILD}/release/Flameshot-${{ env.VERSION }}-${{ matrix.dist.arch }}.dmg"
+          # stable name so .../releases/latest/download/Flameshot-$(arch).dmg always works (Installomator)
+          cp "${DIR_BUILD}/release/Flameshot-${{ env.VERSION }}-${{ matrix.dist.arch }}.dmg" \
+             "${DIR_BUILD}/release/Flameshot-${{ matrix.dist.stable }}.dmg"
 
       - name: Upload Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: flameshot-${{ env.RELEASE_TAG }}-macos-${{ matrix.dist.arch }}
-          path: ${{ github.workspace }}/build/src/Flameshot-${{ env.VERSION }}-${{ matrix.dist.arch }}.dmg
+          path: ${{ github.workspace }}/build/release/*.dmg
+          if-no-files-found: error
 
       - name: Cleanup Keychain
         if: always()
@@ -466,32 +432,48 @@ jobs:
           KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
           security delete-keychain $KEYCHAIN_PATH || true
 
+  publish-release:
+    name: Publish GitHub Release
+    needs: [check-upstream, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      UPSTREAM_TAG: ${{ needs.check-upstream.outputs.upstream_tag }}
+      RELEASE_TAG: ${{ needs.check-upstream.outputs.release_tag }}
+    steps:
+      - name: Download notarized DMGs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+
       - name: Upload to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: "Flameshot ${{ env.RELEASE_TAG }} (macOS Signed)"
           draft: false
           prerelease: false
+          make_latest: true
+          fail_on_unmatched_files: true
           body: |
-            ## macOS Signed Build
-            
-            This is a **signed** macOS build of Flameshot based on the official release **${{ env.UPSTREAM_TAG }}**.
-            
-            **Base version:** ${{ env.VERSION }}
+            ## macOS Signed & Notarized Build
+
+            Signed and notarized macOS build of Flameshot based on the official release **${{ env.UPSTREAM_TAG }}**.
+
             **Upstream release:** https://github.com/${{ env.UPSTREAM_REPO }}/releases/tag/${{ env.UPSTREAM_TAG }}
-            
+
             ### Downloads
-            - `Flameshot-${{ env.VERSION }}-arm64.dmg` - Apple Silicon (M1/M2/M3)
-            - `Flameshot-${{ env.VERSION }}-intel.dmg` - Intel Macs
-            
+            - `Flameshot-<version>-arm64.dmg` / `Flameshot-arm64.dmg` - Apple Silicon
+            - `Flameshot-<version>-intel.dmg` / `Flameshot-i386.dmg` - Intel Macs
+
             ### Verification
             - ✅ Code signed with Developer ID certificate
-            - ${{ env.NOTARIZE_STATUS }}
-            
+            - ✅ Notarized by Apple (app + DMG stapled)
+
             ---
             *Built automatically from upstream release*
-          files: |
-            ${{ github.workspace }}/build/src/Flameshot-${{ env.VERSION }}-${{ matrix.dist.arch }}.dmg
+          files: dist/*.dmg
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
