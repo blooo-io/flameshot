@@ -1,11 +1,10 @@
 name: Packaging(MacOS)
 
 on:
-  # Trigger on release branches (for signed builds)
+  # Unsigned CI build only; signed releases come from sync-upstream-release.yml
   push:
     branches:
       - master
-      - 'release/**'        # Trigger on release/v12.1.0-signed etc.
     tags:
       - 'v*'                # Trigger on version tags (v12.1.0, etc.)
     paths-ignore:
@@ -220,43 +219,3 @@ jobs:
           name: ${{ env.PRODUCT }}-${{ env.VER_INFO }}-artifact-macos-${{ matrix.dist.arch }}
           path: ${{ github.workspace }}/build/src/Flameshot-${{ env.VERSION }}.dmg
           overwrite: true
-
-      # Rename DMG to include architecture for release
-      - name: Rename DMG for Release
-        run: |
-          mv "${DIR_BUILD}/src/Flameshot-${{ env.VERSION }}.dmg" \
-             "${DIR_BUILD}/src/Flameshot-${{ env.VERSION }}-${{ matrix.dist.arch }}.dmg"
-
-      # Set release tag name (release/v13.3.0-signed -> v13.3.0-b-signed)
-      - name: Set Release Tag
-        if: startsWith(github.ref, 'refs/heads/release/')
-        run: |
-          # Extract version from branch: release/v13.3.0-signed -> v13.3.0
-          VERSION_TAG=$(echo "${{ github.ref_name }}" | sed 's|release/||' | sed 's/-signed$//')
-          # Create release tag: v13.3.0-b-signed
-          echo "RELEASE_TAG=${VERSION_TAG}-b-signed" >> $GITHUB_ENV
-
-      # Upload to GitHub Release (only for release branches)
-      - name: Upload to GitHub Release
-        if: startsWith(github.ref, 'refs/heads/release/')
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          name: "Flameshot ${{ env.RELEASE_TAG }} (Signed macOS)"
-          draft: false
-          prerelease: false
-          generate_release_notes: false
-          body: |
-            ## macOS Signed Build
-            
-            This is a signed macOS build of Flameshot based on the official release.
-            
-            **Base version:** ${{ env.VERSION }}
-            **Commit:** ${{ env.GIT_HASH }}
-            
-            ### Downloads
-            - `Flameshot-${{ env.VERSION }}-arm64.dmg` - Apple Silicon (M1/M2/M3)
-          files: |
-            ${{ github.workspace }}/build/src/Flameshot-${{ env.VERSION }}-${{ matrix.dist.arch }}.dmg
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
